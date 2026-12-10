@@ -195,6 +195,19 @@ def test_combining_and_facts_exclude_event_fields():
     run(t)
 
 
+def test_reasons_only_from_winning_decision():
+    # organiser clarification: a matched HOLD rule's reason is dropped when DECLINE wins
+    async def t(c):
+        n = Night(c, rules("hold big", "approve rtgs", "decline huge freeze"),
+                  accounts=[{"account_id": "A-1", "customer_id": "C-1", "balance": 100000},
+                            {"account_id": "A-2", "customer_id": "C-2", "balance": 0}])
+        await n.start()
+        _, b = await n.transfer(6000, rail="RTGS")
+        assert (b["decision"], b["reason_codes"], b["matched_rules"], b["actions"]) == \
+            ("DECLINE", ["MULE_ACTIVITY"], ["R-1", "R-2", "R-3"], [{"type": "FREEZE", "account_id": "A-1"}])
+    run(t)
+
+
 def test_compile_failure_422_and_old_rules_kept():
     async def t(c):
         n = Night(c, rules("hold big"))

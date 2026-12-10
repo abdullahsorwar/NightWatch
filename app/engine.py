@@ -141,13 +141,16 @@ def _money_out(st, ev):
 
 
 def _combine(matched, default):
-    """STRATEGY.md §7.1 working assumption: most severe decision wins; reasons in
-    evaluation order, de-duplicated, NONE dropped when a real reason exists."""
+    """Organiser clarification (10 Dec): the strictest decision wins (DECLINE > HOLD >
+    APPROVE); reason_codes come only from matched rules with that winning decision, in
+    evaluation order. Still assumed: de-duplicated, NONE dropped when a real reason exists."""
     if not matched:
         return default["decision"], [default["reason"]]
     decision = max((r["then"]["decision"] for r in matched), key=SEVERITY.__getitem__)
     reasons = []
     for r in matched:
+        if r["then"]["decision"] != decision:
+            continue
         code = r["then"]["reason"]
         if code not in reasons:
             reasons.append(code)

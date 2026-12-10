@@ -91,7 +91,7 @@ tests/
 
 > A 400 event **changes no state, is not stored, and does not take its seq's turn** (PS §8.4). A 422 **does** take its turn and is stored.
 
-**Payload comparison for duplicates:** compare the canonical JSON of the whole event **excluding `received_at`**. Our assumption is that only network timing may differ.
+**Payload comparison for duplicates:** compare the canonical JSON of the whole event **excluding `received_at`**. Confirmed by the organisers (10 Dec): a duplicate has the same session_id, seq and payload, but `received_at` may differ.
 
 ---
 
@@ -199,9 +199,9 @@ Money-in = `SALARY_CREDIT`, `REMITTANCE_IN`. Money-out = `TRANSFER`, `MFS_CASHOU
 
 Non-money events → exactly `{"decision":"ACK","reason_codes":["NONE"],"matched_rules":[],"actions":[]}`. That includes `ANALYST_VERDICT` (which still has ledger effects) and successful `RULES_UPDATE`.
 
-### 7.1 Combining multiple matched rules ⚠️ (not spelled out in PS/RL; our working assumption)
-- **Decision** = most severe among matched rules: `DECLINE > HOLD > APPROVE`. If nothing matched → `default.decision`.
-- **reason_codes** = reasons of matched rules in evaluation order, de-duplicated. `NONE` is dropped if any real reason exists. Nothing matched → `[default.reason]`.
+### 7.1 Combining multiple matched rules (organiser clarification, 10 Dec)
+- **Decision** = the strictest among matched rules: `DECLINE > HOLD > APPROVE` (confirmed). If nothing matched → `default.decision`.
+- **reason_codes** = reasons of only those matched rules **whose decision is the winning decision**, in evaluation order (confirmed). Still our assumption: de-duplicated, and `NONE` dropped if a real reason exists. Nothing matched → `[default.reason]`.
 - `matched_rules` = ids of all matched rules in evaluation order (up to and including a stop rule).
 - **Keep this isolated in one function** so it can be flipped quickly (alternative: first matched rule decides).
 
@@ -331,8 +331,8 @@ Role split is a suggestion. Swap freely, but keep one owner per module to avoid 
 ---
 
 ## 14. Open questions / assumptions to revisit
-1. Combining several matched rules (§7.1): severity-max vs first-match. Revisit if a hand-written night or a re-read of the PS suggests otherwise.
-2. Duplicate payload comparison excludes `received_at` (§4).
+1. ~~Combining several matched rules~~: answered by the organisers (§7.1). Still open: de-duplicating reasons and dropping `NONE`.
+2. ~~Duplicate payload comparison excludes `received_at`~~: confirmed by the organisers (§4).
 3. Gap-timer start = when the session first became blocked on the missing seq (§6).
 4. ANALYST_VERDICT `ref_seq` for a stored 422/400 → no effect.
 5. Facts for events that ended at steps 1–3: omit `facts` (allowed: "may omit or send {}").
