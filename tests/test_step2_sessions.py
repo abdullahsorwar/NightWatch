@@ -46,7 +46,7 @@ def sid():
 
 
 def history_seqs(s):
-    return [e["seq"] for e in SESSIONS[s].state.history]
+    return [e["seq"] for e in SESSIONS[s].state.history if e["type"] != "SESSION_START"]
 
 
 def test_unknown_session_and_start_idempotency():
