@@ -13,9 +13,10 @@ Compiled rule shape (Rule Language §1.1):
 import asyncio
 import hashlib
 import logging
+import os
 import time
 
-from . import gemini
+from . import claude, gemini
 from .evaluator import facts_in
 
 log = logging.getLogger("nightwatch.compiler")
@@ -52,32 +53,52 @@ def _key(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def provider_chain() -> list[tuple[str, str]]:
+    """LLM_CHAIN="claude:claude-haiku-5-5,gemini:gemini-3.5-flash-lite,gemini:gemini-3.5-flash".
+    Providers without a key are skipped, so the chain degrades to whatever is configured."""
+    spec = os.environ.get("LLM_CHAIN",
+                          "claude:claude-haiku-5-5,gemini:gemini-3.5-flash-lite,gemini:gemini-3.5-flash")
+    chain = []
+    for part in spec.split(","):
+        prov, _, model = part.strip().partition(":")
+        if prov == "claude" and claude.has_key():
+            chain.append((prov, model))
+        elif prov == "gemini" and gemini._keys():
+            chain.append((prov, model))
+    return chain
+
+
 async def compile_batch(items: list[dict], deadline: float) -> dict[str, dict]:
-    """items: [{"id","text"}] (unique texts) -> {text: normalised rule}. Raises CompileError."""
-    attempt, last = 0, None
-    while True:
+    """items: [{"id","text"}] (unique texts) -> {text: normalised rule}. Raises CompileError.
+    Walks the provider chain until one answer validates or the deadline is near."""
+    chain, last = provider_chain(), None
+    if not chain:
+        raise CompileError("no LLM provider configured")
+    for attempt, (prov, model) in enumerate(chain):
         remaining = deadline - time.monotonic()
-        budget = min(FIRST_ATTEMPT_S, remaining) if attempt == 0 else remaining - 0.1
+        if attempt > 0 and remaining < MIN_RETRY_S:
+            break
+        is_last = attempt == len(chain) - 1 or remaining < FIRST_ATTEMPT_S + MIN_RETRY_S
+        budget = remaining - 0.1 if is_last else FIRST_ATTEMPT_S
         if budget <= 0.2:
-            raise CompileError(f"deadline: {last}")
-        model = gemini.PRIMARY if attempt == 0 else gemini.FALLBACK
+            break
         t0 = time.monotonic()
         try:
-            raw = await gemini.generate(items, model, budget, key_index=attempt)
+            gen = claude.generate if prov == "claude" else gemini.generate
+            raw = await gen(items, model, budget)
             by_id = {r.get("id"): r for r in raw if isinstance(r, dict)}
             out = {}
             for it in items:
                 if it["id"] not in by_id:
                     raise gemini.GeminiError(f"missing rule {it['id']} in output")
                 out[it["text"]] = gemini.normalise(by_id[it["id"]])
-            log.info("compiled %d rule(s) with %s in %.2fs", len(items), model, time.monotonic() - t0)
+            log.info("compiled %d rule(s) with %s:%s in %.2fs", len(items), prov, model, time.monotonic() - t0)
             return out
         except gemini.GeminiError as e:
             last = e
-            log.warning("compile attempt %d failed after %.2fs: %s", attempt + 1, time.monotonic() - t0, e)
-        attempt += 1
-        if attempt > 1 or deadline - time.monotonic() < MIN_RETRY_S:
-            raise CompileError(str(last))
+            log.warning("compile attempt %d (%s:%s) failed after %.2fs: %s",
+                        attempt + 1, prov, model, time.monotonic() - t0, e)
+    raise CompileError(str(last) if last else "deadline")
 
 
 async def compile_ruleset(ruleset: dict) -> CompiledRuleset:
