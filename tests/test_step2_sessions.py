@@ -6,6 +6,8 @@ import uuid
 import httpx
 
 from app.main import app
+from app import session as session_module
+from app.rules import gemini, openai
 from app.session import SESSIONS
 
 CUST = {"id": "C-1", "segment": "SALARIED", "age_band": "26-35", "avg_monthly_out": 30000,
@@ -159,4 +161,56 @@ def test_isolation_between_nights():
             assert history_seqs(a) == [2, 3, 4] and history_seqs(b) == [2, 3, 4]
             assert await post(c, sim(a, 2, minute=59)) == (409, {"error": "PAYLOAD_MISMATCH"})
             assert await post(c, sim(b, 2, minute=2)) == (200, ACK)
+    run(t())
+
+
+def test_mixed_duplicate_burst_across_two_nights():
+    async def t():
+        async with client() as c:
+            nights = [sid(), sid()]
+            await asyncio.gather(*(post(c, start(s, gap_ms=1500)) for s in nights))
+            deliveries = []
+            for s in nights:
+                deliveries.extend(sim(s, seq, minute=seq) for seq in range(2, 12))
+                deliveries.extend(sim(s, seq, minute=seq) for seq in range(2, 7))
+            deliveries[-1]["received_at"] = "2026-12-10T23:30:00+06:00"
+            t0 = time.perf_counter()
+            answers = await asyncio.gather(*(post(c, event) for event in deliveries))
+            assert len(answers) == 30 and all(answer == (200, ACK) for answer in answers)
+            assert time.perf_counter() - t0 < 8.0
+            assert all(history_seqs(s) == list(range(2, 12)) for s in nights)
+    run(t())
+
+
+def test_gap_wait_reduces_rule_compile_budget(monkeypatch):
+    monkeypatch.setattr(session_module, "RESPONSE_BUDGET_S", 0.45)
+    monkeypatch.setenv("OPENAI_API_KEY", "test")
+    monkeypatch.setenv("LLM_CHAIN", "openai:gpt-6-luna")
+    observed = []
+
+    async def slow_model(items, model, timeout):
+        observed.append(timeout)
+        await asyncio.sleep(timeout)
+        raise gemini.GeminiError("timed out")
+
+    monkeypatch.setattr(openai, "generate", slow_model)
+
+    async def t():
+        async with client() as c:
+            s = sid()
+            await post(c, start(s, gap_ms=100))
+            update = {"version": "R-2", "default": {"decision": "APPROVE", "reason": "NONE"},
+                      "rules": [{"id": "R-1", "priority": 1, "enabled": True,
+                                 "text": "Hold it for the analysts if the amount is at least 1 Taka, "
+                                         "as an account takeover, and keep checking the rest."}]}
+            event = sim(s, 3, minute=3)
+            event["type"] = "RULES_UPDATE"
+            event.pop("customer")
+            event["rules"] = update
+            t0 = time.perf_counter()
+            assert await post(c, event) == (422, {"error": "COMPILATION_FAILED"})
+            assert time.perf_counter() - t0 < 0.7
+            assert observed and observed[0] < 0.35  # gap wait consumed part of the budget
+            assert await post(c, sim(s, 2, minute=2)) == (409, {"error": "STALE_SEQ"})
+            assert await post(c, sim(s, 4, minute=4)) == (200, ACK)
     run(t())

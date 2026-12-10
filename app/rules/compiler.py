@@ -101,9 +101,10 @@ async def compile_batch(items: list[dict], deadline: float) -> dict[str, dict]:
     raise CompileError(str(last) if last else "deadline")
 
 
-async def compile_ruleset(ruleset: dict) -> CompiledRuleset:
+async def compile_ruleset(ruleset: dict, deadline: float | None = None) -> CompiledRuleset:
     """Raises CompileError -> caller answers 422 COMPILATION_FAILED."""
-    deadline = time.monotonic() + COMPILE_DEADLINE_S
+    deadline = min(time.monotonic() + COMPILE_DEADLINE_S,
+                   deadline if deadline is not None else float("inf"))
     default = ruleset.get("default") or {"decision": "APPROVE", "reason": "NONE"}
     enabled = [r for r in (ruleset.get("rules") or []) if r.get("enabled")]
 

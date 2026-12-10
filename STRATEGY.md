@@ -175,7 +175,13 @@ Per session: `next_seq` (the next seq whose turn it is), `pending: {seq: future}
 - An event whose seq is in `given_up` → `409 STALE_SEQ` (a late copy comes ≥ 4 s after give-up).
 - Duplicate of a seq that is **still pending** → await the same future and return the same response.
 - Given-up and invalid events are **not in history** (RL §1.6.1).
-- Out-of-order stagger is ≤ 100 ms and bursts are ≈ 30 requests, so a 1500 ms wait plus processing stays well inside 8 s.
+- Organiser clarification (10 Dec): a burst of up to about 30 concurrent requests may
+  mix new events and duplicates, and several nights may run concurrently. The
+  8-second timeout applies to each request from its own arrival. A pending
+  duplicate shares the first delivery's future; it does not take another turn.
+  A request delayed by a gap must leave less time for any later rule compile.
+  The implementation caps compilation against the oldest pending request's
+  response deadline, with a small margin before 8 seconds.
 
 **Concurrency (12):** one `asyncio.Lock` per session around "process + store". Different sessions run independently. Because everything is processed in seq order under the lock, a rush of withdrawals on the same account can never overspend.
 
@@ -286,7 +292,9 @@ Each invalid test event has **exactly one** problem, so check order matters litt
    - every validation code;
    - each feature family's window boundaries (exactly W minutes ago counts);
    - type-strictness traps (`eq 1` vs `true`, `neq` on a missing value).
-4. **Load sanity:** run 5 nights in parallel with 30-request bursts and check p99 < 2 s (except held events).
+4. **Load sanity:** test mixed bursts of new events and duplicates across several
+   nights, and check each request against its own 8-second deadline. Include a
+   gap followed by a slow RULES_UPDATE to exercise the remaining time budget.
 5. **Compiler eval:** a table of ~20 English rule texts → expected JSON, run against the LLM; target 100% before freeze.
 
 ---

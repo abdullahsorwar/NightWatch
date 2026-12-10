@@ -38,7 +38,7 @@ async def process(session, ev: dict):
         st = session.state = NightState(ev["config"])
         rules = ev["config"]["rules"]
         try:
-            st.ruleset = await compile_ruleset(rules)
+            st.ruleset = await compile_ruleset(rules, deadline=session.current_deadline)
         except CompileError:
             st.ruleset = empty_ruleset(rules.get("default") or DEFAULT_DEFAULT)
             result = COMPILATION_FAILED
@@ -48,7 +48,8 @@ async def process(session, ev: dict):
         st = session.state
         if t == "RULES_UPDATE":
             try:
-                st.ruleset = await compile_ruleset(ev["rules"])  # failure keeps the old ruleset
+                st.ruleset = await compile_ruleset(ev["rules"], deadline=session.current_deadline)
+                # failure keeps the old ruleset
                 result = ACK
             except CompileError:
                 result = COMPILATION_FAILED

@@ -6,9 +6,11 @@ at a time, strictly in seq order.
 """
 import asyncio
 import json
+import time
 
 ACK = (200, {"decision": "ACK", "reason_codes": ["NONE"], "matched_rules": [], "actions": []})
 SESSIONS: dict[str, "Session"] = {}
+RESPONSE_BUDGET_S = 7.5  # leave margin before the grader's 8-second HTTP timeout
 
 
 def fingerprint(ev: dict) -> str:
@@ -27,13 +29,14 @@ class Session:
         self.process = processor          # async (session, event) -> (status, body)
         self.next_seq = 1
         self.queue: dict[int, dict] = {}          # accepted, waiting for their turn
-        self.waiters: dict[int, tuple] = {}       # seq -> (fingerprint, future)
+        self.waiters: dict[int, tuple] = {}       # seq -> (fingerprint, future, first arrival)
         self.responses: dict[int, tuple] = {}     # seq -> (fingerprint, status, body)
         self.given_up: set[int] = set()
         self.draining = False
         self._gap_task = None
         self._gap_seq = None
         self.state = None                 # filled by the processor (ledger, history, rules)
+        self.current_deadline = None      # earliest pending request's response deadline
 
     # ---- entry point -------------------------------------------------------
     async def submit(self, ev: dict):
@@ -49,7 +52,7 @@ class Session:
         if seq in self.given_up or seq < self.next_seq:
             return 409, {"error": "STALE_SEQ"}
         fut = asyncio.get_running_loop().create_future()
-        self.waiters[seq] = (fp, fut)
+        self.waiters[seq] = (fp, fut, time.monotonic())
         self.queue[seq] = ev
         asyncio.ensure_future(self._drain())
         return await asyncio.shield(fut)
@@ -63,11 +66,12 @@ class Session:
             while self.next_seq in self.queue:
                 seq = self.next_seq
                 ev = self.queue.pop(seq)
+                self.current_deadline = min(w[2] for w in self.waiters.values()) + RESPONSE_BUDGET_S
                 try:
                     status, body = await self.process(self, ev)
                 except Exception as e:  # never leave a request hanging
                     status, body = 500, {"error": "INTERNAL", "detail": str(e)}
-                fp, fut = self.waiters.pop(seq)
+                fp, fut, _ = self.waiters.pop(seq)
                 self.responses[seq] = (fp, status, body)
                 self.next_seq = seq + 1
                 if not fut.done():
