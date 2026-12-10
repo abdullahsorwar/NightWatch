@@ -17,15 +17,41 @@ The service receives a stream of banking events for many simulated nights. For e
 
 ## Tech stack
 
-_TBD: filled in as the build progresses (language, framework, LLM used for rule compilation, hosting)._
+- **Python 3.12+**, **Starlette** (no request/response model overhead) on **Uvicorn**, single worker, all state in memory
+- **Google Gemini API** for English → rule compilation (see `app/rules/compiler.py`)
+- Minimal console page at `GET /`: one constant HTML string, no build step
+
+## Layout
+
+```
+app/main.py            routes, session lookup, error bodies
+app/validate.py        400 validation (PS §7, §8.4)
+app/session.py         per-night ordering, gap timeout, duplicates, STALE_SEQ
+app/engine.py          ledger + decision pipeline (PS §10)
+app/features.py        built-in facts + f.* features            (TODO: f.*)
+app/rules/compiler.py  ruleset compile, cache, single-flight     (TODO: Gemini call)
+app/rules/evaluator.py strict condition evaluation (RL §1.3-1.5)
+app/ui.py              console page
+tests/replay.py        replays a night file against a running server
+```
 
 ## Setup & run locally
 
-_TBD._
+```bash
+python -m venv .venv
+.venv/Scripts/activate            # Windows  (Linux/macOS: source .venv/bin/activate)
+pip install -r requirements.txt
+export GEMINI_API_KEY=...         # PowerShell: $env:GEMINI_API_KEY="..."
+uvicorn app.main:app --port 8000 --workers 1
+```
 
 ## Testing
 
-_TBD: replay of the Night 0 practice file (`Night_Watch_Night_0.json`) plus our own edge-case nights._
+```bash
+pip install pytest
+python -m pytest -q tests/                              # unit + HTTP tests
+python tests/replay.py tests/nights/night_0.json http://127.0.0.1:8000
+```
 
 ## AI tools used
 
