@@ -71,6 +71,8 @@ REASON_WORDS = {"NO_FRAUD_REASON": "NONE", "NO_FRAUD": "NONE", "NO_REASON": "NON
 OPS = {"eq", "neq", "gt", "gte", "lt", "lte", "in", "not_in", "contains_any", "is_missing"}
 OP_ALIASES = {"==": "eq", "!=": "neq", ">": "gt", ">=": "gte", "<": "lt", "<=": "lte",
               "notin": "not_in", "not in": "not_in", "containsany": "contains_any", "ismissing": "is_missing"}
+EVENT_TYPE_ALIASES = {"MFS_CASH_OUT": "MFS_CASHOUT", "CARD_PAYMENT": "CARD_TXN",
+                      "BILL_PAYMENT": "BILL_PAY"}
 
 
 def _code(v) -> str:
@@ -95,6 +97,11 @@ def _cond(c, depth=0):
     if op not in OPS:
         raise GeminiError(f"unknown op {op}")
     value = c.get("value")
+    if fact.strip() == "event.type":
+        if isinstance(value, str):
+            value = EVENT_TYPE_ALIASES.get(value, value)
+        elif isinstance(value, list):
+            value = [EVENT_TYPE_ALIASES.get(v, v) if isinstance(v, str) else v for v in value]
     if op in ("in", "not_in", "contains_any") and not isinstance(value, list):
         raise GeminiError(f"{op} needs a list")
     if op in ("gt", "gte", "lt", "lte") and (isinstance(value, bool) or not isinstance(value, (int, float))):

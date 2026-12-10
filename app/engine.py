@@ -143,7 +143,8 @@ def _money_out(st, ev):
 def _combine(matched, default):
     """Organiser clarification (10 Dec): the strictest decision wins (DECLINE > HOLD >
     APPROVE); reason_codes come only from matched rules with that winning decision, in
-    evaluation order. Still assumed: de-duplicated, NONE dropped when a real reason exists."""
+    evaluation order. A later clarification confirms NONE is omitted alongside a
+    real reason. Reason de-duplication remains an assumption."""
     if not matched:
         return default["decision"], [default["reason"]]
     decision = max((r["then"]["decision"] for r in matched), key=SEVERITY.__getitem__)

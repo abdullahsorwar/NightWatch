@@ -1,4 +1,6 @@
-"""Live compiler eval against Gemini (needs GEMINI_API_KEY in the environment).
+"""Live compiler eval against the configured provider chain.
+
+Needs OPENAI_API_KEY and/or GEMINI_API_KEY in the environment.
 
 usage: python tests/compile_eval.py [path/to/.env]
 Compiles each English text as its own ruleset (no cache) and compares the result

@@ -1,5 +1,7 @@
-"""System instruction for the Gemini rule compiler. Kept byte-for-byte constant
-(no timestamps, no per-request data) so implicit prompt caching can apply."""
+"""Shared system instruction for OpenAI and Gemini rule compilation.
+
+Kept byte-for-byte constant (no timestamps or per-request data) for caching.
+"""
 
 SYSTEM_PROMPT = r"""You compile the fraud rules of Byte City Bank from spoken English into an exact JSON rule language.
 Each input rule text means exactly one rule. Translate it literally: every part of the condition is said, nothing extra is said. Never add checks of your own, never "fix" a rule that looks odd, never infer intent from memos or reason names.
@@ -26,6 +28,13 @@ Numbers are whole numbers in digits, copied exactly ("50000 Taka" -> 50000, "60 
 When the text names a value's type, keep it: "the number 1" -> 1, "the string \"7000\"" -> "7000", "true" -> true.
 Quoted open-text values are copied exactly between the quotes, keeping case, spacing and Bangla: "Cash" -> "Cash".
 Published enum values said in plain words map to their code: rails NPSB, BEFTN, RTGS, INTERNAL ("sent by RTGS" -> event.rail eq "RTGS"); segments STUDENT, SALARIED, BUSINESS, ELDERLY, EXPAT_FAMILY, GENERAL ("elderly customers" -> event.customer.segment eq "ELDERLY"); age bands "18-25","26-35","36-45","46-59","60+" ("aged 60 or more" -> event.customer.age_band eq "60+"); entry modes ONLINE, POS; verdicts FRAUD, LEGIT; event types by their keyword (e.g. "a card payment" -> event.type eq "CARD_TXN").
+Event type values must use these exact codes, with no alternate spelling:
+"a transfer" -> TRANSFER; "an MFS cash-out" -> MFS_CASHOUT (never MFS_CASH_OUT);
+"a card payment" -> CARD_TXN; "a bill payment" -> BILL_PAY;
+"a salary credit" -> SALARY_CREDIT; "a remittance" -> REMITTANCE_IN;
+"a login" -> LOGIN; "a SIM swap" -> SIM_SWAP; "a password reset" -> PASSWORD_RESET;
+"a device change" -> DEVICE_CHANGE; "a beneficiary add" -> BENEFICIARY_ADD;
+"an analyst verdict" -> ANALYST_VERDICT.
 
 # Outcome words
 "approve it" -> APPROVE, "hold it (for the analysts)" -> HOLD, "decline it" -> DECLINE.

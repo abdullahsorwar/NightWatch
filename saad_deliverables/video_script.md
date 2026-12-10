@@ -20,10 +20,10 @@ Next, messy network delivery is handled in `app/session.py`. Every incoming requ
 - When `next_seq` is missing and higher `seq`s are buffered, `_arm_gap_timer` starts a single `gap_timeout_ms` timer—1500 milliseconds. If the missing event doesn't arrive before the timer fires, the gap is marked in `given_up`, `next_seq` advances to the lowest buffered sequence number, and draining resumes. Any late arrival for a given-up slot returns `409 STALE_SEQ`.
 
 **[1:20 – 2:20 | LLM Compiler Chain, Caching & Strict Evaluator]**
-*[Show `app/rules/compiler.py`, `app/rules/claude.py`, `app/rules/gemini.py`, `app/rules/evaluator.py`]*
+*[Show `app/rules/compiler.py`, `app/rules/openai.py`, `app/rules/gemini.py`, `app/rules/evaluator.py`]*
 
 The core AI component compiles English fraud rules into executable condition trees in `app/rules/`.
-`compiler.py` walks an ordered provider chain—`claude-haiku-5-5` first, with `gemini-3.5-flash-lite` and `gemini-3.5-flash` as fallbacks—skipping any provider without a configured key. All uncached enabled rules in a ruleset are compiled in one batched call under a strict 4.5-second overall deadline and a 2.5-second cap on the primary attempt, keeping total request latency comfortably under the 8-second limit.
+`compiler.py` walks an ordered provider chain—OpenAI `gpt-6-luna` first, with `gemini-3.5-flash-lite` and `gemini-3.5-flash` as fallbacks—skipping any provider without a configured key. All uncached enabled rules in a ruleset are compiled in one batched call under a 7.3-second overall deadline and a 5-second cap on the primary attempt, keeping total request latency under the 8-second limit.
 To protect free-tier quota and guarantee determinism, we use a fixed byte-for-byte `SYSTEM_PROMPT` for prompt caching, a process-wide `sha256(text)` compile cache, and single-flight deduplication across concurrent nights. Raw LLM outputs are normalised and strictly validated—falling back or returning `422 COMPILATION_FAILED` without overwriting an existing ruleset on `RULES_UPDATE`.
 At runtime, `evaluator.py` enforces strict Rule Language semantics: rules run in ascending `(priority, id)` order stopping on `stop: true`; booleans never match numbers; missing or mismatched types always evaluate to `false` except `is_missing`; and `contains_any` uses Unicode NFC normalization plus lowercasing for Bangla, Banglish, and English memos.
 
@@ -42,4 +42,4 @@ In `app/engine.py`, every valid money event follows the seven-step pipeline:
 **[3:05 – 3:30 | Test Results & Wrap-up]**
 *[Show terminal with `pytest` and `tests/replay.py` output]*
 
-We verified the full system with 40/40 core unit and HTTP tests passing across validation, session ordering, ledger mechanics, all 57 facts and features, and compiler provider fallback (41/41 with the winning-decision reason test)—plus 7/7 exact matches on the Night 0 replay harness including out-of-order delivery. Thanks for watching.
+We verified the system with 50/50 unit and HTTP tests passing across validation, session ordering, ledger mechanics, all 57 facts and features, and compiler provider fallback—plus 40/40 external test cases and 7/7 exact matches on the Night 0 replay harness with OpenAI first and Gemini as fallback. Thanks for watching.

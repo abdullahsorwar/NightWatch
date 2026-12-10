@@ -7,7 +7,7 @@ Compiled rule shape (Rule Language §1.1):
 * Only enabled rules are compiled (disabled ones are skipped completely).
 * Process-wide cache keyed by sha256(text); concurrent nights asking for the same
   text share one in-flight request (single-flight).
-* All uncached texts of one ruleset go to Gemini in ONE call (saves free-tier quota).
+* All uncached texts of one ruleset go to one provider in ONE call.
 * Hard deadline COMPILE_DEADLINE_S for the whole ruleset; one retry if time allows.
 """
 import asyncio
@@ -16,13 +16,13 @@ import logging
 import os
 import time
 
-from . import claude, gemini
+from . import gemini, openai
 from .evaluator import facts_in
 
 log = logging.getLogger("nightwatch.compiler")
 
-COMPILE_DEADLINE_S = 4.5
-FIRST_ATTEMPT_S = 2.5
+COMPILE_DEADLINE_S = 7.3
+FIRST_ATTEMPT_S = 5.0
 MIN_RETRY_S = 1.2
 
 _cache: dict[str, dict] = {}                 # sha256(text) -> {"when","then","stop"}
@@ -54,14 +54,14 @@ def _key(text: str) -> str:
 
 
 def provider_chain() -> list[tuple[str, str]]:
-    """LLM_CHAIN="claude:claude-haiku-5-5,gemini:gemini-3.5-flash-lite,gemini:gemini-3.5-flash".
+    """LLM_CHAIN="openai:gpt-6-luna,gemini:gemini-3.5-flash-lite,gemini:gemini-3.5-flash".
     Providers without a key are skipped, so the chain degrades to whatever is configured."""
     spec = os.environ.get("LLM_CHAIN",
-                          "claude:claude-haiku-5-5,gemini:gemini-3.5-flash-lite,gemini:gemini-3.5-flash")
+                          "openai:gpt-6-luna,gemini:gemini-3.5-flash-lite,gemini:gemini-3.5-flash")
     chain = []
     for part in spec.split(","):
         prov, _, model = part.strip().partition(":")
-        if prov == "claude" and claude.has_key():
+        if prov == "openai" and openai.has_key():
             chain.append((prov, model))
         elif prov == "gemini" and gemini._keys():
             chain.append((prov, model))
@@ -84,7 +84,7 @@ async def compile_batch(items: list[dict], deadline: float) -> dict[str, dict]:
             break
         t0 = time.monotonic()
         try:
-            gen = claude.generate if prov == "claude" else gemini.generate
+            gen = openai.generate if prov == "openai" else gemini.generate
             raw = await gen(items, model, budget)
             by_id = {r.get("id"): r for r in raw if isinstance(r, dict)}
             out = {}

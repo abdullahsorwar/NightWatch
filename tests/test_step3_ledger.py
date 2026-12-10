@@ -14,6 +14,8 @@ CUST = {"id": "C-1", "segment": "SALARIED", "age_band": "26-35", "avg_monthly_ou
 
 # Fake "LLM": rule text -> compiled form
 FAKE = {
+    "hold none": {"when": {"fact": "event.amount", "op": "gte", "value": 500},
+                  "then": {"decision": "HOLD", "reason": "NONE", "freeze": False}, "stop": False},
     "hold big": {"when": {"fact": "event.amount", "op": "gte", "value": 500},
                  "then": {"decision": "HOLD", "reason": "ACCOUNT_TAKEOVER", "freeze": False}, "stop": False},
     "decline huge freeze": {"when": {"fact": "event.amount", "op": "gte", "value": 5000},
@@ -205,6 +207,17 @@ def test_reasons_only_from_winning_decision():
         _, b = await n.transfer(6000, rail="RTGS")
         assert (b["decision"], b["reason_codes"], b["matched_rules"], b["actions"]) == \
             ("DECLINE", ["MULE_ACTIVITY"], ["R-1", "R-2", "R-3"], [{"type": "FREEZE", "account_id": "A-1"}])
+    run(t)
+
+
+def test_none_omitted_when_winning_rules_have_real_reason():
+    async def t(c):
+        n = Night(c, rules("hold none", "hold big"))
+        await n.start()
+        _, body = await n.transfer(600)
+        assert body["decision"] == "HOLD"
+        assert body["matched_rules"] == ["R-1", "R-2"]
+        assert body["reason_codes"] == ["ACCOUNT_TAKEOVER"]
     run(t)
 
 
