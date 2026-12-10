@@ -6,8 +6,12 @@ from starlette.requests import Request
 from starlette.responses import Response
 from starlette.routing import Route
 
+from .engine import process
+from .session import ACK, SESSIONS, Session
 from .ui import INDEX_HTML
-from .validate import validate_event
+from .validate import MONEY, validate_event
+
+ACK_BODY = ACK[1]
 
 _JSON = "application/json"
 _HEALTH = b'{"status":"ok"}'
@@ -42,7 +46,26 @@ async def decide(request: Request) -> Response:
     code = validate_event(ev)
     if code:
         return err(400, code)
-    return Response(_ACK, media_type=_JSON)  # step 1 placeholder
+
+    sid = ev["session_id"]
+    sess = SESSIONS.get(sid)
+    if sess is None:
+        if ev["type"] != "SESSION_START":
+            return err(400, "UNKNOWN_SESSION")
+        if ev["seq"] != 1:
+            return err(400, "INVALID_FIELD")
+        sess = SESSIONS[sid] = Session(sid, ev, process)
+    elif ev["type"] in MONEY:
+        if ev["account_id"] not in sess.account_ids:
+            return err(400, "UNKNOWN_ACCOUNT")
+        if ev["type"] == "TRANSFER" and ev["rail"] == "INTERNAL" \
+                and ev["counterparty"]["account_id"] not in sess.account_ids:
+            return err(400, "UNKNOWN_ACCOUNT")
+
+    status, body = await sess.submit(ev)
+    if status == 200 and body is ACK_BODY:
+        return Response(_ACK, media_type=_JSON)
+    return jresp(status, body)
 
 
 app = Starlette(routes=[
