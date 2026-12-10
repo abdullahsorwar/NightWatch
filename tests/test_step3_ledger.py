@@ -28,11 +28,11 @@ FAKE = {
 
 @pytest.fixture(autouse=True)
 def fake_compiler(monkeypatch):
-    async def fake(text):
-        if text not in FAKE:
+    async def fake(items, deadline):
+        if any(it["text"] not in FAKE for it in items):
             raise compiler.CompileError("no translation")
-        return FAKE[text]
-    monkeypatch.setattr(compiler, "compile_text", fake)
+        return {it["text"]: FAKE[it["text"]] for it in items}
+    monkeypatch.setattr(compiler, "compile_batch", fake)
 
 
 def rules(*texts):
