@@ -30,7 +30,7 @@ _TBD: replay of the Night 0 practice file (`Night_Watch_Night_0.json`) plus our 
 ## AI tools used
 
 - **Claude Code** (Anthropic): AI coding assistant used for planning and implementation.
-- _More to be listed as they are used (including any LLM API used at runtime for rule compilation)._
+- **Google Gemini API** (free tier, `gemini-3.5-flash-lite` with `gemini-3.5-flash` as fallback): used at runtime to compile the bank's English fraud rules into the exact JSON rule language.
 
 ## Credits
 
@@ -38,4 +38,10 @@ _Open-source libraries, frameworks and APIs will be credited here._
 
 ## Team
 
-_Team name / Team ID / members: TBD._
+**DU_CodeBreakers** (University of Dhaka)
+
+| Member | GitHub |
+|---|---|
+| Md. Abdullah Bin Sorwar Chowdhury (Leader) | [@abdullahsorwar](https://github.com/abdullahsorwar) |
+| Tahjir Tansim | [@noob-tansim](https://github.com/noob-tansim) |
+| Nafees Mubarrat | [@nafeesmubarrat-2090](https://github.com/nafeesmubarrat-2090) |

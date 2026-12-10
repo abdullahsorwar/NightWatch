@@ -51,7 +51,7 @@ Tie-breaks: total Taka saved, then the **explanation video** (it is a required s
 | Web | **FastAPI + Uvicorn, 1 worker** | Async lets held-back requests wait without blocking others. **One process** so in-memory state is shared. |
 | Body parsing | `await request.body()` + `json.loads` **manually** | We control MALFORMED_JSON / MISSING_FIELD / INVALID_FIELD exactly. No Pydantic auto-422. |
 | State | In-memory dicts per session + `asyncio.Lock` per session | Nights are short and isolated; no DB needed |
-| Rule compiler | **Claude API** (`anthropic` Python SDK, `claude-opus-5-5`, structured outputs = JSON schema of the compiled-rule language) | English → exact JSON condition tree; that is the "AI" part. See §5. |
+| Rule compiler | **Google Gemini API (free tier)**: primary `gemini-3.5-flash-lite`, fallback `gemini-3.5-flash`. JSON mode (`responseMimeType: application/json` + `responseSchema` of the compiled-rule language). Called over REST with `httpx` (async). | English → exact JSON condition tree; that is the "AI" part. See §5. |
 | Hosting | Always-on single instance: **Railway / Fly.io (min 1 machine, auto-stop off) / VPS + Caddy** | Must not sleep mid-night (in-memory state); 48 h uptime |
 
 ---
@@ -105,10 +105,35 @@ ops           eq neq gt gte lt lte in not_in contains_any is_missing
 ```
 `priority` / `enabled` / `id` come from JSON. **Only `text` needs compiling.**
 
-### 5.2 Compiler design
-- **One LLM call per rule, all in parallel** (`asyncio.gather`), under a hard deadline of about **6 s**, leaving margin inside the 8 s limit.
-- **Structured outputs** (`output_config.format` with a JSON schema of the condition tree), so the response always parses.
-- **System prompt = RL §1.3–1.7 conventions + the full keyword table (RL §2) + the two N0 examples** (R-ATO-02 / R-ATO-03 compiled forms from RL p.8 are gold few-shot examples). Mark the system prompt with `cache_control` so repeated compiles are cheap and fast.
+### 5.2 Compiler design (Gemini)
+
+**Measured on our key (10 Dec):**
+
+| Model | Rule → JSON latency | Status |
+|---|---|---|
+| `gemini-3.5-flash-lite` | ~1.2 s | ✅ Primary |
+| `gemini-3.5-flash` | ~5.6 s | ✅ Fallback only |
+| `gemini-flash-lite-latest` | ~8.1 s | ❌ Too slow for the 8 s limit |
+| `gemini-3.8-flash`, `gemini-flash-latest`, `gemini-3.1-flash-lite` | 503 "high demand" | ❌ Unreliable |
+| `gemini-2.5-*` | 404 (closed to new users) | ❌ |
+
+- **Endpoint:** `POST https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent`.
+  - Send the key in the **`x-goog-api-key` header**, never in the URL, so it doesn't end up in logs.
+  - Key from env `GEMINI_API_KEY`.
+- **One call per rule, all in parallel** (`asyncio.gather`), with a **hard overall deadline of ~6 s** so the whole ruleset fits inside the 8 s limit.
+- **Per-call timeout ~3 s on the primary model.**
+  - On a timeout, 429 or 503 → retry once on the fallback, but only if the remaining deadline allows (≥ 2.5 s left).
+  - Otherwise the rule fails → 422.
+- **JSON mode:** `generationConfig = {responseMimeType: "application/json", responseSchema: <compiled-rule schema>, temperature: 0}`.
+  - The schema must **enumerate** `op`, `decision` and `reason`. In our test, without enums the model returned `"hold"` / `"account takeover"` instead of `HOLD` / `ACCOUNT_TAKEOVER`.
+  - Even with the schema, **normalise in code**: upper-case enums, map plain words to codes, coerce `freeze` to a bool.
+  - Gemini's `responseSchema` handles recursive conditions poorly, so make it permissive (e.g. `value` as any type, nested `all`/`any`/`not` up to depth 5) and **validate strictly in code** afterwards.
+- **System instruction** (`systemInstruction`) = RL §1.3–1.7 conventions + the full keyword table (RL §2) + the two N0 examples (the R-ATO-02 / R-ATO-03 compiled forms from RL p.8 are gold few-shot examples). Keep this text constant, byte for byte, so Gemini's implicit caching can kick in.
+- **Free-tier protection (48 h of grading):**
+  - The process-global compile cache (below) is the main defence, since many nights should reuse the same rule texts.
+  - Also add a **single-flight** guard: concurrent sessions compiling the same text share one in-flight request instead of firing duplicates.
+  - Log every 429/503 to see how close we get to the rate limit.
+- **Optional local fallback:** a small regex/phrase parser for the most common shapes, e.g. "X or more"-style single comparisons joined by "and". Use it only if Gemini fails and the parse covers the *whole* text; otherwise 422.
 - **Phrase mapping rules to put in the prompt** (from RL §1.7):
   - "X or more" / "at least X" → `gte`; "X or less" / "no more than X" → `lte`; "more than X" → `gt`; "less than X" → `lt`.
   - "is not equal to" / "is something other than" → `neq`; "it is not the case that …" → `not` over the whole group.
@@ -269,11 +294,11 @@ Each invalid test event has **exactly one** problem, so check order matters litt
 ## 11. Deployment
 
 - `Procfile`/start: `uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 1`.
-- Secrets: `ANTHROPIC_API_KEY` as a host env var, **never committed**. Add `.env` to `.gitignore`.
+- Secrets: `GEMINI_API_KEY` as a host env var, **never committed**. `.env` lives outside the repo; also add `.env` to `.gitignore`.
 - **Deploy a skeleton early** (health + a stub decide) to prove HTTPS works, then redeploy as features land.
 - After final deploy: `curl /health`, replay N0 against the live URL, and record the deployed commit hash.
 - **Disable auto-deploy** before 10 PM. Set up an UptimeRobot monitor on `/health` until 12 Dec 10 PM.
-- Make sure the LLM account has credit for 48 h of grading. Most compiles hit the cache, but budget for many unique hidden rulesets.
+- The Gemini **free tier** has per-minute and per-day request limits. Most compiles should hit the cache, but many unique hidden rulesets could still hit the cap. Keep a second key (another team member's) ready as an env fallback, `GEMINI_API_KEY_2`, rotated on 429.
 
 ---
 
@@ -291,14 +316,17 @@ Each invalid test event has **exactly one** problem, so check order matters litt
 
 ---
 
-## 13. Roles (2–4 people)
+## 13. Team & roles
 
-| Role | Owns |
-|---|---|
-| **Core engine** | `session.py`, `ledger.py`, `pipeline.py`, validation |
-| **Rule compiler** | LLM prompt + schema + cache + `evaluator.py` + compiler eval set |
-| **Features & QA** | `features.py`, `replay.py`, hand-made nights, live testing |
-| **Ops & submission** | Hosting, env vars, monitor, README, video, form |
+**Team:** DU_CodeBreakers (University of Dhaka)
+
+| Member | GitHub | Role | Owns |
+|---|---|---|---|
+| **Md. Abdullah Bin Sorwar Chowdhury** (Leader) | [@abdullahsorwar](https://github.com/abdullahsorwar) | Core engine + Ops & submission | `session.py`, `ledger.py`, `pipeline.py`, validation; hosting, env vars, monitor, form |
+| **Tahjir Tansim** | [@noob-tansim](https://github.com/noob-tansim) | Rule compiler | Gemini prompt + schema + cache + `evaluator.py` + compiler eval set |
+| **Nafees Mubarrat** | [@nafeesmubarrat-2090](https://github.com/nafeesmubarrat-2090) | Features & QA | `features.py`, `replay.py`, hand-made nights, live testing, explanation video |
+
+Role split is a suggestion. Swap freely, but keep one owner per module to avoid merge conflicts. Work on short-lived branches or separate files and commit often (rulebook: "commit regularly").
 
 ---
 
